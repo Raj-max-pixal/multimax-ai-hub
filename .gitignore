@@ -48,3 +48,11 @@ Thumbs.db
 # Build
 dist/
 *.log
+
+# Runtime-generated media/data (images, videos, narration, feature JSON stores)
+backend/uploads/
+
+# Local dev database — can contain real signed-up user emails/password
+# hashes; never commit it.
+backend/data/*.db
+data/*.db

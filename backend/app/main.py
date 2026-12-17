@@ -24,6 +24,8 @@ from app.core.events import create_event_bus
 from app.core.exceptions import MultimaxError
 from app.core.logger import get_logger, setup_logging
 from app.core.module_loader import ModuleLoader
+from app.media import setup_media_endpoints
+from app.features import setup_features_endpoints
 
 logger = get_logger("app.main")
 
@@ -720,6 +722,8 @@ def create_app() -> FastAPI:
     _setup_middleware(app, settings)
     _setup_health_endpoints(app)
     _setup_legacy_endpoints(app)
+    setup_media_endpoints(app)
+    setup_features_endpoints(app)
     _setup_exception_handlers(app)
 
     return app

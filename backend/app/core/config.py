@@ -106,6 +106,12 @@ class Settings(BaseSettings):
     def chromadb_url(self) -> str:
         return f"http://{self.CHROMADB_HOST}:{self.CHROMADB_PORT}"
 
+    # --- Media (free image/video generation) ---
+    # Optional: a free key from https://enter.pollinations.ai/keys lifts the
+    # no-key tier's 1-image-per-45-seconds-per-IP limit. Leave blank to stay
+    # fully free/no-signup; generation then just paces itself to that limit.
+    POLLINATIONS_API_KEY: str = Field(default="", alias="POLLINATIONS_API_KEY")
+
     # --- Ollama ---
     OLLAMA_HOST: str = Field(default="localhost", alias="OLLAMA_HOST")
     OLLAMA_PORT: int = Field(default=11434, alias="OLLAMA_PORT")
@@ -113,7 +119,14 @@ class Settings(BaseSettings):
 
     @property
     def ollama_url(self) -> str:
-        return f"http://{self.OLLAMA_HOST}:{self.OLLAMA_PORT}"
+        host = self.OLLAMA_HOST.strip()
+        if host.startswith("http://") or host.startswith("https://"):
+            return host
+        # Ollama's own OLLAMA_HOST env var convention is "host:port"; if the
+        # OS-level env var already includes a port, don't append ours too.
+        if ":" in host:
+            return f"http://{host}"
+        return f"http://{host}:{self.OLLAMA_PORT}"
 
     # --- Storage ---
     UPLOAD_DIR: str = Field(default="./uploads", alias="UPLOAD_DIR")

@@ -39,6 +39,17 @@ function buildUrl(path: string): string {
   return `${API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
+// Backend responses embed media paths as "/api/media/...". Resolve that
+// against the configured API base (which already includes its own "/api"
+// segment) instead of treating it as a site-root path, so generated
+// images/videos load correctly when the API is on a different origin.
+export function mediaUrl(path: string): string {
+  if (!path) return path;
+  if (path.startsWith("http://") || path.startsWith("https://")) return path;
+  const withoutApiPrefix = path.startsWith("/api/") ? path.slice(4) : path;
+  return buildUrl(withoutApiPrefix);
+}
+
 async function refreshAccessToken(): Promise<boolean> {
   const refreshToken = getRefreshToken();
   if (!refreshToken) {

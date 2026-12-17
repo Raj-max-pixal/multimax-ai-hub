@@ -325,13 +325,13 @@ export async function generateVideo(payload: {
   style: string;
   duration_seconds: number;
   model?: string;
-}): Promise<{ plan: string; frames: string[] }> {
+}): Promise<{ plan: string; frames: string[]; video_url?: string }> {
   const response = await apiFetch("/video/generate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  return readJson<{ plan: string; frames: string[] }>(response);
+  return readJson<{ plan: string; frames: string[]; video_url?: string }>(response);
 }
 
 export async function getPluginCatalog(): Promise<{
