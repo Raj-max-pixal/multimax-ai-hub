@@ -6,6 +6,7 @@ import difflib
 import asyncio
 import hashlib
 import json
+import mimetypes
 import re
 import httpx
 from pathlib import Path, PurePosixPath
@@ -205,6 +206,40 @@ def _file_path(project_id: str, relative_path: str) -> Path:
     if root not in target.parents:
         raise HTTPException(status_code=400, detail="Path escapes the selected project")
     return target
+
+
+MAX_INDEXED_FILES = 3000
+MAX_INDEXED_FILE_BYTES = 10 * 1024 * 1024
+
+
+async def _index_cloned_files(session: AsyncSession, project_id: str, root: Path, user_id: str) -> int:
+    """Index a freshly cloned repository's files as ProjectFile rows so the
+    project explorer can list and open them. Skips the same directories and
+    secret-looking files the rest of the coding agent treats as off-limits."""
+    indexed = 0
+    for entry in sorted(root.rglob("*")):
+        if indexed >= MAX_INDEXED_FILES:
+            break
+        if not entry.is_file():
+            continue
+        relative = entry.relative_to(root).as_posix()
+        try:
+            safe_path = validate_project_path(relative)
+        except HTTPException:
+            continue  # excluded directory or secret-looking file
+        try:
+            size_bytes = entry.stat().st_size
+        except OSError:
+            continue
+        if size_bytes > MAX_INDEXED_FILE_BYTES:
+            continue
+        mime_type = mimetypes.guess_type(safe_path)[0] or "application/octet-stream"
+        session.add(ProjectFile(
+            id=str(uuid4()), project_id=project_id, name=Path(safe_path).name, path=safe_path,
+            mime_type=mime_type, size_bytes=size_bytes, storage_key=safe_path, uploaded_by=user_id,
+        ))
+        indexed += 1
+    return indexed
 
 
 def _git_metadata(project: Project) -> dict[str, Any]:
@@ -525,6 +560,57 @@ async def connect_project_repository(
     metadata["git_repository"] = {**connection, "provider": provider}
     project.metadata_json = metadata
     return _git_status_payload(project, service)
+
+
+@router.post("/projects/{project_id}/git/import")
+async def import_project_repository(
+    project_id: str,
+    body: dict[str, Any],
+    user_id: str = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Clone an existing repository's files into an empty project."""
+    project = await _authorized_project(session, project_id, user_id, write=True)
+    existing = await session.scalar(select(ProjectFile.id).where(ProjectFile.project_id == project_id).limit(1))
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="Import requires an empty project. Create a new project first.")
+    token = str(body.get("token") or "").strip() or None
+    service = GitService(_project_root(project_id))
+    try:
+        connection = service.clone_import(
+            str(body.get("repository_url", "")), str(body.get("branch", "main")), token
+        )
+    except (ValueError, GitOperationError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    indexed = await _index_cloned_files(session, project_id, _project_root(project_id), user_id)
+    metadata = dict(project.metadata_json or {}) if isinstance(project.metadata_json, dict) else {}
+    metadata["git_repository"] = connection
+    project.metadata_json = metadata
+    status = _git_status_payload(project, service)
+    return {**status, "files_imported": indexed}
+
+
+@router.post("/projects/{project_id}/git/push")
+async def push_project_repository(
+    project_id: str,
+    body: dict[str, Any],
+    user_id: str = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Push this project's local commits to its connected remote.
+
+    The token is used only to build the push URL for this single
+    operation; it is never stored, logged, or echoed back."""
+    project = await _authorized_project(session, project_id, user_id, write=True)
+    token = str(body.get("token") or "").strip()
+    if not token:
+        raise HTTPException(status_code=422, detail="A personal access token with push access is required")
+    service = GitService(_project_root(project_id))
+    try:
+        result = service.push(str(body.get("branch", "") or _git_metadata(project).get("default_branch", "main")), token)
+    except (ValueError, GitOperationError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"pushed": True, "branch": result["branch"]}
 
 
 @router.get("/projects/{project_id}/git/status")

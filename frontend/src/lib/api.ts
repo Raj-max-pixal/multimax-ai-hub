@@ -107,6 +107,24 @@ export async function connectProjectGit(projectId: string, repositoryUrl: string
   });
 }
 
+export async function importProjectGitRepository(
+  projectId: string, repositoryUrl: string, branch: string, token?: string,
+): Promise<ProjectGitStatus & { files_imported: number }> {
+  return apiJson(`/v1/coding/projects/${encodeURIComponent(projectId)}/git/import`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ repository_url: repositoryUrl, branch, token: token || undefined }),
+  });
+}
+
+export async function pushProjectGitRepository(
+  projectId: string, branch: string, token: string,
+): Promise<{ pushed: boolean; branch: string }> {
+  return apiJson(`/v1/coding/projects/${encodeURIComponent(projectId)}/git/push`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ branch, token }),
+  });
+}
+
 export async function getProjectGitStatus(projectId: string): Promise<ProjectGitStatus> {
   return apiJson(`/v1/coding/projects/${encodeURIComponent(projectId)}/git/status`);
 }

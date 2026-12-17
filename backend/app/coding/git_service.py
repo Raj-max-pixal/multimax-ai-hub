@@ -11,7 +11,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import quote, urlparse, urlunparse
 
 
 class GitOperationError(Exception):
@@ -56,6 +56,25 @@ def validate_repository_url(value: str) -> tuple[str, str]:
     if not parsed.path.strip("/"):
         raise ValueError("Repository URL must include an owner and repository")
     return safe_url, provider
+
+
+def validate_token(token: str) -> str:
+    """A personal access token is used only in-memory for one Git command's
+    URL; it is never logged, persisted to disk, or stored in the remote
+    config. This just rejects obviously malformed input."""
+    clean = token.strip()
+    if not clean or len(clean) > 255 or any(ord(char) < 33 for char in clean):
+        raise ValueError("Provide a valid personal access token")
+    return clean
+
+
+def _authenticated_url(safe_url: str, token: str) -> str:
+    """Build a one-shot credential-bearing URL for a single Git command.
+    Never persisted to .git/config — the remote is always rewritten back to
+    the credential-free URL immediately after use."""
+    parsed = urlparse(safe_url)
+    netloc = f"{quote(token, safe='')}@{parsed.netloc}"
+    return urlunparse((parsed.scheme, netloc, parsed.path, "", "", ""))
 
 
 def parse_porcelain_status(raw: str) -> list[GitFileState]:
@@ -123,6 +142,58 @@ class GitService:
             return Path(result.stdout.strip()).resolve() == self.root
         except OSError:
             return False
+
+    def is_empty(self) -> bool:
+        return not self.root.is_dir() or not any(self.root.iterdir())
+
+    def clone_import(self, repository_url: str, branch: str, token: str | None) -> dict[str, str]:
+        """Import an existing repository's files into this project.
+
+        Only allowed for an empty, not-yet-a-repository project directory —
+        this never overwrites a project's existing files. A provided token
+        is used solely for the clone URL and is stripped from the remote
+        config immediately afterward; it is never written to disk otherwise.
+        """
+        safe_url, provider = validate_repository_url(repository_url)
+        safe_branch = validate_branch_name(branch)
+        if self.is_repository():
+            raise GitOperationError("This project is already connected to a Git repository")
+        if not self.is_empty():
+            raise GitOperationError("Import requires an empty project. Create a new project first.")
+        self.root.mkdir(parents=True, exist_ok=True)
+        clone_url = _authenticated_url(safe_url, validate_token(token)) if token else safe_url
+        try:
+            self._run(
+                ["clone", "--depth", "1", "--single-branch", "--branch", safe_branch, clone_url, "."],
+                timeout=180,
+            )
+        except GitOperationError as exc:
+            raise GitOperationError(
+                "Could not import this repository. Check the URL, branch name, and token (if the repository is private)."
+            ) from exc
+        # Never leave a token-bearing URL in the stored remote config.
+        self._run(["remote", "set-url", "origin", safe_url])
+        return {"repository_url": safe_url, "provider": provider, "default_branch": safe_branch}
+
+    def push(self, branch: str, token: str) -> dict[str, str]:
+        """Push local commits to the connected remote using a one-shot
+        token-bearing URL that is never stored."""
+        if not self.is_repository():
+            raise GitOperationError("This project is not connected to a Git repository")
+        remote = self._run(["remote", "get-url", "origin"], check=False)
+        if remote.returncode or not remote.stdout.strip():
+            raise GitOperationError("No remote repository is configured for this project")
+        safe_url, _provider = validate_repository_url(remote.stdout.strip())
+        safe_branch = validate_branch_name(branch)
+        push_url = _authenticated_url(safe_url, validate_token(token))
+        try:
+            self._run(["push", push_url, f"HEAD:refs/heads/{safe_branch}"], timeout=120)
+        except GitOperationError as exc:
+            raise GitOperationError(
+                "Push failed. The remote may have changes you don't have locally, the branch or token may be invalid, "
+                "or you may lack write access to this repository."
+            ) from exc
+        return {"branch": safe_branch}
 
     def connect(self, repository_url: str, default_branch: str) -> dict[str, str]:
         safe_url, provider = validate_repository_url(repository_url)

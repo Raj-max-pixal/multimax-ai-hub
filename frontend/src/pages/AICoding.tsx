@@ -1,8 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { Bot, Bug, Check, Code2, Copy, FileCode2, Folder, GitBranch, GitCommit, LoaderCircle, Play, RefreshCcw, Search, Sparkles, TestTube2, Terminal as TerminalIcon, Upload, Wand2, X, Square } from 'lucide-react'
+import { Bot, Bug, Check, Code2, Copy, Download, FileCode2, Folder, GitBranch, GitCommit, LoaderCircle, Play, RefreshCcw, Search, Sparkles, TestTube2, Terminal as TerminalIcon, Upload, Wand2, X, Square } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { applyProjectCodingPatch, connectProjectGit, createProjectGitCommit, getCodingProjectFiles, getCodingProjects, getCodingWorkspaces, getProjectGitDiff, getProjectGitStatus, getProjectTerminalCapabilities, readCodingProjectFile, runProjectCodingAction, runProjectTerminalCommand, runProjectTests, searchCodingProjectContent, suggestProjectCommitMessage, uploadCodingProjectFile, getOllamaModels, runCodingAssist, type CodingProject, type CodingProjectFile, type CodingProposal, type CodingTask, type CodingWorkspace, type ProjectGitStatus, type TerminalCapabilities, type TerminalRunResult } from '../lib/api'
+import { applyProjectCodingPatch, connectProjectGit, createProjectGitCommit, getCodingProjectFiles, getCodingProjects, getCodingWorkspaces, getProjectGitDiff, getProjectGitStatus, getProjectTerminalCapabilities, importProjectGitRepository, pushProjectGitRepository, readCodingProjectFile, runProjectCodingAction, runProjectTerminalCommand, runProjectTests, searchCodingProjectContent, suggestProjectCommitMessage, uploadCodingProjectFile, getOllamaModels, runCodingAssist, type CodingProject, type CodingProjectFile, type CodingProposal, type CodingTask, type CodingWorkspace, type ProjectGitStatus, type TerminalCapabilities, type TerminalRunResult } from '../lib/api'
 import { useToast } from '../contexts/ToastContext'
 import { cn } from '../lib/utils'
 import { createCodingWorkspace, createCodingProject } from '../lib/api'
@@ -96,6 +96,9 @@ export default function AICoding() {
   const [gitConfirmOpen, setGitConfirmOpen] = useState(false)
   const [gitConfirmChecked, setGitConfirmChecked] = useState(false)
   const [gitActivity, setGitActivity] = useState<string[]>([])
+  const [gitToken, setGitToken] = useState(() => localStorage.getItem('multimax_github_token') || '')
+  const [rememberGitToken, setRememberGitToken] = useState(() => Boolean(localStorage.getItem('multimax_github_token')))
+  const [showPushPanel, setShowPushPanel] = useState(false)
   const [terminalCapabilities, setTerminalCapabilities] = useState<TerminalCapabilities | null>(null)
   const [terminalCommand, setTerminalCommand] = useState('')
   const [terminalResult, setTerminalResult] = useState<TerminalRunResult | null>(null)
@@ -286,6 +289,56 @@ export default function AICoding() {
     } catch (error: any) {
       setGitError(error.message || 'Repository could not be associated')
       setGitActivity(['✕ Checking repository'])
+    } finally {
+      setGitLoading(false)
+    }
+  }
+
+  const rememberToken = (remember: boolean) => {
+    setRememberGitToken(remember)
+    if (remember && gitToken.trim()) localStorage.setItem('multimax_github_token', gitToken.trim())
+    else localStorage.removeItem('multimax_github_token')
+  }
+
+  const updateGitToken = (value: string) => {
+    setGitToken(value)
+    if (rememberGitToken) localStorage.setItem('multimax_github_token', value.trim())
+  }
+
+  const importGitRepository = async () => {
+    if (!projectId || gitLoading) return
+    setGitLoading(true)
+    setGitError('')
+    setGitActivity(['Importing repository…'])
+    try {
+      const status = await importProjectGitRepository(projectId, gitRepositoryUrl, gitDefaultBranch, gitToken.trim())
+      setGitStatus(status)
+      setGitActivity([`✓ Imported ${status.files_imported} file(s) from the repository`])
+      setShowGitDiff(false)
+      const refreshed = await getCodingProjectFiles(projectId, fileQuery)
+      setFiles(refreshed.items || [])
+      addToast(`Imported ${status.files_imported} file(s) from GitHub`, 'success')
+    } catch (error: any) {
+      setGitError(error.message || 'Repository could not be imported')
+      setGitActivity(['✕ Importing repository'])
+    } finally {
+      setGitLoading(false)
+    }
+  }
+
+  const pushGitRepository = async () => {
+    if (!projectId || gitLoading || !gitToken.trim()) return
+    setGitLoading(true)
+    setGitError('')
+    setGitActivity(current => [...current, 'Pushing to GitHub…'])
+    try {
+      const result = await pushProjectGitRepository(projectId, gitStatus?.default_branch || gitStatus?.branch || 'main', gitToken.trim())
+      setGitActivity(current => [...current.filter(item => !item.endsWith('…')), `✓ Pushed to ${result.branch}`])
+      setShowPushPanel(false)
+      addToast('Pushed to GitHub', 'success')
+    } catch (error: any) {
+      setGitError(error.message || 'Push failed')
+      setGitActivity(current => [...current.filter(item => !item.endsWith('…')), '✕ Push failed'])
     } finally {
       setGitLoading(false)
     }
@@ -639,7 +692,7 @@ export default function AICoding() {
 
       {activeProject && <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div><h2 className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100"><GitBranch className="h-5 w-5 text-green-500" />Git integration</h2><p className="mt-1 text-sm text-slate-500">Project-scoped local status and commits. GitHub/GitLab OAuth and push are not enabled.</p></div>
+          <div><h2 className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100"><GitBranch className="h-5 w-5 text-green-500" />Git integration</h2><p className="mt-1 text-sm text-slate-500">Project-scoped Git status, commits, repository import, and push. A personal access token is used only in-memory for import/push and is never stored on the server.</p></div>
           {gitStatus?.is_git_repository && <span className={cn('rounded-full px-3 py-1 text-xs font-medium', gitStatus.state === 'clean' ? 'bg-green-500/10 text-green-600' : 'bg-amber-500/10 text-amber-600')}>{gitStatus.state === 'clean' ? 'Clean' : 'Dirty'} · {gitStatus.branch}</span>}
         </div>
 
@@ -656,7 +709,14 @@ export default function AICoding() {
             <button onClick={() => void refreshGitStatus()} disabled={gitLoading} className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700 disabled:opacity-50 dark:bg-slate-800 dark:text-slate-200">{gitLoading ? 'Working…' : 'Refresh status'}</button>
             <button onClick={() => void inspectGitDiff()} disabled={gitLoading} className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700 disabled:opacity-50 dark:bg-slate-800 dark:text-slate-200">Review Git diff</button>
             <button onClick={() => void generateCommitMessage()} disabled={gitLoading || gitStatus.state === 'clean'} className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700 disabled:opacity-50 dark:bg-slate-800 dark:text-slate-200">{gitLoading ? 'Working…' : 'Suggest commit message'}</button>
+            <button onClick={() => setShowPushPanel(open => !open)} disabled={gitLoading} className="inline-flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700 disabled:opacity-50 dark:bg-slate-800 dark:text-slate-200"><Upload className="h-4 w-4" />Push to GitHub</button>
           </div>
+          {showPushPanel && <div className="space-y-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+            <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">Personal access token (push access)<input type="password" value={gitToken} onChange={event => updateGitToken(event.target.value)} placeholder="ghp_… or glpat-…" className="mt-1 w-full rounded-lg bg-slate-100 px-3 py-2 text-sm font-normal dark:bg-slate-800" /></label>
+            <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200"><input type="checkbox" checked={rememberGitToken} onChange={event => rememberToken(event.target.checked)} />Remember this token on this device</label>
+            <p className="text-xs text-slate-500">The token is sent only for this push and is never stored on the server. It is used solely to authenticate the push over HTTPS.</p>
+            <div className="flex gap-2"><button onClick={() => void pushGitRepository()} disabled={gitLoading || !gitToken.trim()} className="rounded-lg bg-green-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{gitLoading ? 'Pushing…' : 'Push local commits'}</button><button onClick={() => setShowPushPanel(false)} disabled={gitLoading} className="rounded-lg bg-slate-200 px-3 py-2 text-sm text-slate-700 dark:bg-slate-800 dark:text-slate-200">Cancel</button></div>
+          </div>}
           {gitCommitMessage !== '' && <div className="space-y-2 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
             <label htmlFor="git-commit-message" className="text-sm font-medium text-slate-700 dark:text-slate-200">Commit message (editable)</label>
             <input id="git-commit-message" value={gitCommitMessage} onChange={event => setGitCommitMessage(event.target.value)} maxLength={200} className="w-full rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-800 dark:bg-slate-800 dark:text-slate-100" />
@@ -667,10 +727,14 @@ export default function AICoding() {
             </div>}
           </div>}
         </> : <div className="grid gap-3 rounded-xl bg-slate-50 p-4 dark:bg-slate-800/60 md:grid-cols-[minmax(0,1fr)_180px_auto] md:items-end">
-          <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">Public HTTPS repository URL<input type="url" value={gitRepositoryUrl} onChange={event => setGitRepositoryUrl(event.target.value)} placeholder="https://github.com/owner/repository.git" className="mt-1 w-full rounded-lg bg-white px-3 py-2 text-sm font-normal dark:bg-slate-900" /></label>
-          <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">Default branch<input value={gitDefaultBranch} onChange={event => setGitDefaultBranch(event.target.value)} maxLength={200} placeholder="main" className="mt-1 w-full rounded-lg bg-white px-3 py-2 text-sm font-normal dark:bg-slate-900" /></label>
+          <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">Repository URL (HTTPS)<input type="url" value={gitRepositoryUrl} onChange={event => setGitRepositoryUrl(event.target.value)} placeholder="https://github.com/owner/repository.git" className="mt-1 w-full rounded-lg bg-white px-3 py-2 text-sm font-normal dark:bg-slate-900" /></label>
+          <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">Branch<input value={gitDefaultBranch} onChange={event => setGitDefaultBranch(event.target.value)} maxLength={200} placeholder="main" className="mt-1 w-full rounded-lg bg-white px-3 py-2 text-sm font-normal dark:bg-slate-900" /></label>
           <button onClick={() => void connectGitRepository()} disabled={gitLoading || !gitRepositoryUrl.trim() || !gitDefaultBranch.trim()} className="rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{gitLoading ? 'Checking…' : 'Associate repository'}</button>
           <p className="text-xs text-slate-500 md:col-span-3">Associates the URL with this project and initializes Git over its managed files if needed. No clone, fetch, credential storage, or push is performed.</p>
+          <label className="block text-sm font-medium text-slate-700 dark:text-slate-200 md:col-span-2">Personal access token (only needed to import a private repository)<input type="password" value={gitToken} onChange={event => updateGitToken(event.target.value)} placeholder="ghp_… or glpat-…" className="mt-1 w-full rounded-lg bg-white px-3 py-2 text-sm font-normal dark:bg-slate-900" /></label>
+          <button onClick={() => void importGitRepository()} disabled={gitLoading || !gitRepositoryUrl.trim() || !gitDefaultBranch.trim()} className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-800 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-slate-700"><Download className="h-4 w-4" />{gitLoading ? 'Importing…' : 'Import repository'}</button>
+          <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200 md:col-span-3"><input type="checkbox" checked={rememberGitToken} onChange={event => rememberToken(event.target.checked)} />Remember this token on this device</label>
+          <p className="text-xs text-slate-500 md:col-span-3">Import clones the repository's files into this project (only works on an empty project) and indexes them here. The token is used only for this clone and is never stored on the server.</p>
         </div>}
         {gitActivity.length > 0 && <ol aria-live="polite" className="space-y-1 text-sm text-slate-500">{gitActivity.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ol>}
         {showGitDiff && <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800"><div className="flex items-center justify-between border-b border-slate-200 px-3 py-2 text-sm dark:border-slate-800"><span className="font-medium text-slate-700 dark:text-slate-200">Project diff</span><button onClick={() => setShowGitDiff(false)} aria-label="Close Git diff" className="text-slate-500 hover:text-slate-800 dark:hover:text-white"><X className="h-4 w-4" /></button></div>{gitDiff ? <pre className="max-h-[480px] overflow-auto bg-slate-950 p-3 text-xs leading-5">{gitDiff.split('\n').map((line, index) => <span key={index} className={cn('block', line.startsWith('+') && !line.startsWith('+++') && 'bg-green-950/70 text-green-300', line.startsWith('-') && !line.startsWith('---') && 'bg-red-950/70 text-red-300', line.startsWith('@@') && 'text-sky-300')}>{line || ' '}</span>)}</pre> : <p className="p-4 text-sm text-slate-500">No textual changes to display.</p>}{gitDiffTruncated && <p className="border-t border-slate-800 px-3 py-2 text-xs text-amber-400">Diff display was truncated for safety.</p>}</div>}
