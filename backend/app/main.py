@@ -26,6 +26,7 @@ from app.core.logger import get_logger, setup_logging
 from app.core.module_loader import ModuleLoader
 from app.media import setup_media_endpoints
 from app.features import setup_features_endpoints
+from app.ai.manager import AUTO_PROVIDER_ORDER
 
 logger = get_logger("app.main")
 
@@ -110,6 +111,7 @@ def _init_ai_manager(app_state: AppState) -> Any:
     from app.ai.manager import AIManager
     from app.ai.providers.gemini import GeminiProvider
     from app.ai.providers.ollama import OllamaProvider
+    from app.ai.providers.openai_compatible import OpenAICompatibleProvider
     from app.ai.provider_registry import ProviderRegistry
 
     registry = ProviderRegistry()
@@ -146,6 +148,40 @@ def _init_ai_manager(app_state: AppState) -> Any:
         )
         registry.register("gemini", gemini)
         logger.info("Gemini provider enabled")
+
+    if app_state.settings.GROQ_API_KEY:
+        groq = OpenAICompatibleProvider(
+            ProviderConfigCls(
+                name="groq",
+                display_name="Groq",
+                api_key=app_state.settings.GROQ_API_KEY,
+                base_url="https://api.groq.com/openai/v1",
+                default_model="openai/gpt-oss-120b",
+                models=[
+                    "openai/gpt-oss-120b",
+                    "openai/gpt-oss-20b",
+                    "qwen/qwen3.8-27b",
+                ],
+                timeout=60,
+            )
+        )
+        registry.register("groq", groq)
+        logger.info("Groq provider enabled")
+
+    if app_state.settings.DEEPSEEK_API_KEY:
+        deepseek = OpenAICompatibleProvider(
+            ProviderConfigCls(
+                name="deepseek",
+                display_name="DeepSeek",
+                api_key=app_state.settings.DEEPSEEK_API_KEY,
+                base_url="https://api.deepseek.com",
+                default_model="deepseek-chat",
+                models=["deepseek-chat", "deepseek-reasoner"],
+                timeout=90,
+            )
+        )
+        registry.register("deepseek", deepseek)
+        logger.info("DeepSeek provider enabled")
 
     return AIManager(registry=registry)
 
@@ -306,13 +342,19 @@ def _setup_legacy_endpoints(app: FastAPI) -> None:
                     messages=[{"role": m["role"], "content": m["content"]} for m in messages],
                 )
 
+                # An explicit Gemini model is honored exactly; otherwise fall
+                # through the free-provider priority chain (gemini -> groq ->
+                # deepseek), landing on Ollama with the requested model as the
+                # guaranteed-available last resort.
                 if stream:
                     async def stream_response():
+                        token_source = (
+                            app_state.ai_manager.stream(gen_request, provider_name=provider_name)
+                            if provider_name
+                            else app_state.ai_manager.stream_auto(gen_request)
+                        )
                         try:
-                            async for token in app_state.ai_manager.stream(
-                                gen_request,
-                                provider_name=provider_name,
-                            ):
+                            async for token in token_source:
                                 yield json.dumps(
                                     {
                                         "message": {
@@ -333,9 +375,10 @@ def _setup_legacy_endpoints(app: FastAPI) -> None:
                         media_type="application/x-ndjson",
                     )
                 else:
-                    response = await app_state.ai_manager.generate(
-                        gen_request,
-                        provider_name=provider_name,
+                    response = (
+                        await app_state.ai_manager.generate(gen_request, provider_name=provider_name)
+                        if provider_name
+                        else await app_state.ai_manager.generate_auto(gen_request)
                     )
                     return JSONResponse(content={"message": {"content": response.content}})
 
@@ -547,7 +590,11 @@ def _setup_legacy_endpoints(app: FastAPI) -> None:
                     messages=[{"role": "user", "content": full_prompt}],
                     system_prompt=system_prompt,
                 )
-                resp = await app_state.ai_manager.generate(gen_req, provider_name=provider_name)
+                resp = (
+                    await app_state.ai_manager.generate(gen_req, provider_name=provider_name)
+                    if provider_name
+                    else await app_state.ai_manager.generate_auto(gen_req)
+                )
                 return {"answer": resp.content, "task": task, "model": model}
             except Exception as e:
                 logger.error(f"AI Manager coding assist error: {e}")
@@ -589,6 +636,8 @@ def _setup_legacy_endpoints(app: FastAPI) -> None:
         app_state: AppState = getattr(app.state, "multimax", None)
         ollama_status = "disconnected"
         gemini_status = "disabled"
+        groq_status = "disabled"
+        deepseek_status = "disabled"
         if app_state and app_state.ai_manager:
             try:
                 health = await app_state.ai_manager.health_check("ollama")
@@ -597,14 +646,22 @@ def _setup_legacy_endpoints(app: FastAPI) -> None:
                 )
             except Exception:
                 pass
-            if "gemini" in app_state.ai_manager.get_provider_names():
-                # Keep this frequently-polled endpoint fast; provider connectivity
-                # is checked by the dedicated AI health path.
+            # Keep this frequently-polled endpoint fast; provider connectivity
+            # itself is checked by the dedicated AI health path, not here.
+            provider_names = app_state.ai_manager.get_provider_names()
+            if "gemini" in provider_names:
                 gemini_status = "configured"
+            if "groq" in provider_names:
+                groq_status = "configured"
+            if "deepseek" in provider_names:
+                deepseek_status = "configured"
         return {
             "status": "healthy",
             "ollama": ollama_status,
             "gemini": gemini_status,
+            "groq": groq_status,
+            "deepseek": deepseek_status,
+            "provider_priority": AUTO_PROVIDER_ORDER,
         }
 
 

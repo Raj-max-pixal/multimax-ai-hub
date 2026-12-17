@@ -141,8 +141,9 @@ def _get_ai_manager(app: FastAPI) -> Optional[Any]:
 
 
 async def _ai_complete(app: FastAPI, model: str, prompt: str, system_prompt: str) -> str:
-    """Run a one-shot completion against the configured AI manager, with an
-    Ollama HTTP fallback if the manager is unavailable."""
+    """Run a one-shot completion, preferring fast free cloud providers
+    (gemini -> groq -> deepseek) ahead of local Ollama, with a final direct
+    Ollama HTTP fallback if the AI manager itself is unavailable."""
     ai_manager = _get_ai_manager(app)
     if ai_manager:
         try:
@@ -153,7 +154,7 @@ async def _ai_complete(app: FastAPI, model: str, prompt: str, system_prompt: str
                 messages=[{"role": "user", "content": prompt}],
                 system_prompt=system_prompt,
             )
-            response = await ai_manager.generate(request)
+            response = await ai_manager.generate_auto(request)
             return response.content
         except Exception as e:  # noqa: BLE001
             logger.warning(f"AI manager completion failed, falling back: {e}")

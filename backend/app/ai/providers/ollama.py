@@ -64,7 +64,7 @@ class OllamaProvider(BaseProvider):
         )
 
         data: Dict[str, Any] = {
-            "model": request.model,
+            "model": request.model or self._config.default_model,
             "messages": messages,
             "stream": False,
             "options": {
@@ -118,7 +118,7 @@ class OllamaProvider(BaseProvider):
 
         return GenerationResponse(
             content=content,
-            model=request.model,
+            model=data["model"],
             provider=self._name,
             finish_reason=result.get("done_reason", "stop"),
             tokens_prompt=tokens_prompt,

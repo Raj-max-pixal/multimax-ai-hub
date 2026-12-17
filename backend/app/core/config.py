@@ -187,6 +187,11 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: Optional[str] = Field(default=None, alias="OPENAI_API_KEY")
     CLAUDE_API_KEY: Optional[str] = Field(default=None, alias="CLAUDE_API_KEY")
     GEMINI_API_KEY: Optional[str] = Field(default=None, alias="GEMINI_API_KEY")
+    # Free-tier-friendly cloud providers used as fast fallbacks ahead of local
+    # Ollama. Priority order (see app.main._init_ai_manager): gemini -> groq ->
+    # deepseek -> ollama. All optional; Ollama always works with no key.
+    GROQ_API_KEY: str = Field(default="", alias="GROQ_API_KEY")
+    DEEPSEEK_API_KEY: str = Field(default="", alias="DEEPSEEK_API_KEY")
 
     model_config = {
         "env_file": ".env",

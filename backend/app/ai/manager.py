@@ -9,6 +9,7 @@ It delegates to the appropriate provider via the ProviderRegistry.
 from __future__ import annotations
 
 import inspect
+from dataclasses import replace
 from typing import AsyncGenerator, Dict, List, Optional
 
 from app.ai.base import (
@@ -26,6 +27,12 @@ from app.ai.provider_registry import ProviderRegistry
 from app.core.logger import get_logger
 
 logger = get_logger("app.ai.manager")
+
+# Preferred provider order for "auto" calls that don't force a specific
+# provider: Groq first (fast free tier), then Gemini once Groq's quota is
+# exhausted/unavailable, then DeepSeek, falling back to the always-available
+# local Ollama last.
+AUTO_PROVIDER_ORDER = ["groq", "gemini", "deepseek", "ollama"]
 
 
 class AIManager:
@@ -103,6 +110,79 @@ class AIManager:
         )
         async for token in provider.stream(request):
             yield token
+
+    # ------------------------------------------------------------------ #
+    # Auto Fallback Chain — gemini -> groq -> deepseek -> ollama
+    # ------------------------------------------------------------------ #
+
+    def _auto_order(self, order: Optional[List[str]] = None) -> List[str]:
+        return [name for name in (order or AUTO_PROVIDER_ORDER) if self._registry.has_provider(name)]
+
+    def _request_for(self, provider_name: str, request: GenerationRequest) -> GenerationRequest:
+        """Build the per-provider request. Cloud providers ignore a model name
+        meant for Ollama and use their own default; Ollama (the final, always
+        -available fallback) keeps the originally requested model."""
+        provider = self._registry.get_provider(provider_name)
+        if provider_name == "ollama":
+            return request
+        model = provider.config.default_model or request.model
+        return replace(request, model=model)
+
+    async def generate_auto(
+        self,
+        request: GenerationRequest,
+        order: Optional[List[str]] = None,
+    ) -> GenerationResponse:
+        """Try providers in priority order, falling back on any failure.
+
+        Only providers that were actually registered (i.e. configured with
+        an API key, or Ollama which needs none) are tried. Ollama is always
+        the last resort since it requires no key and runs locally.
+        """
+        chain = self._auto_order(order)
+        if not chain:
+            raise ProviderUnavailableError(provider_name="auto", message="No AI providers are registered")
+
+        last_error: Optional[Exception] = None
+        for name in chain:
+            provider = self._registry.get_provider(name)
+            try:
+                return await provider.generate(self._request_for(name, request))
+            except Exception as exc:  # noqa: BLE001 — deliberately broad: fall through to the next provider
+                logger.warning(f"Auto chain: provider '{name}' failed ({exc}); trying next")
+                last_error = exc
+        assert last_error is not None
+        raise last_error
+
+    async def stream_auto(
+        self,
+        request: GenerationRequest,
+        order: Optional[List[str]] = None,
+    ) -> AsyncGenerator[str, None]:
+        """Streaming counterpart to generate_auto(). Falls back to the next
+        provider only if a provider fails before yielding any tokens; once a
+        provider has started streaming, its errors propagate (a partial
+        response can't be cleanly retried on another provider)."""
+        chain = self._auto_order(order)
+        if not chain:
+            raise ProviderUnavailableError(provider_name="auto", message="No AI providers are registered")
+
+        last_error: Optional[Exception] = None
+        for name in chain:
+            provider = self._registry.get_provider(name)
+            started = False
+            try:
+                async for token in provider.stream(self._request_for(name, request)):
+                    started = True
+                    yield token
+                return
+            except Exception as exc:  # noqa: BLE001
+                if started:
+                    raise
+                logger.warning(f"Auto chain: provider '{name}' failed before streaming ({exc}); trying next")
+                last_error = exc
+        assert last_error is not None
+        raise last_error
 
     # ------------------------------------------------------------------ #
     # Provider Management

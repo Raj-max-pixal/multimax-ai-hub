@@ -65,15 +65,18 @@ async def _generate_coding(request: Request, generation: GenerationRequest):
     if manager is None:
         raise HTTPException(status_code=503, detail="AI coding service is unavailable. Retry shortly.")
     try:
-        if not generation.model:
-            provider = "gemini" if "gemini" in manager.get_provider_names() else None
-            generation.model = manager.get_provider(provider).config.default_model
-        else:
-            provider = "gemini" if generation.model.lower().startswith("gemini-") else "ollama"
+        # An explicit Gemini model is honored exactly; otherwise prefer the
+        # free-provider priority chain (gemini -> groq -> deepseek), landing
+        # on Ollama with the requested (or its default) model as the
+        # guaranteed-available last resort.
+        explicit_gemini = bool(generation.model) and generation.model.lower().startswith("gemini-")
+
         async def generate_with_retry():
             for attempt in range(2):
                 try:
-                    return await manager.generate(generation, provider_name=provider)
+                    if explicit_gemini:
+                        return await manager.generate(generation, provider_name="gemini")
+                    return await manager.generate_auto(generation)
                 except ProviderUnavailableError as exc:
                     status = getattr(getattr(exc.__cause__, "response", None), "status_code", None)
                     if attempt or status not in {502, 503, 504}:

@@ -10,7 +10,6 @@ import {
   ChevronDown,
   Search,
   Bot,
-  User,
   Edit,
   Pin,
   UploadCloud,
@@ -19,7 +18,10 @@ import {
   Share2,
   Library,
   FileText,
-  X
+  X,
+  Lightbulb,
+  Code2,
+  PenLine
 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -38,10 +40,36 @@ type Persona = {
 }
 
 const PERSONAS: Persona[] = [
-  { id: 'general', name: 'General', systemPrompt: 'You are Multimax AI Hub, a helpful, practical AI assistant.' },
-  { id: 'coder', name: 'Coder', systemPrompt: 'You are a senior coding assistant. Be precise, explain tradeoffs, and provide production-ready code.' },
-  { id: 'researcher', name: 'Researcher', systemPrompt: 'You are a rigorous research assistant. Structure answers, compare evidence, and call out uncertainty.' },
-  { id: 'teacher', name: 'Teacher', systemPrompt: 'You are a patient study coach. Explain simply, use examples, and create short checks for understanding.' }
+  {
+    id: 'general',
+    name: 'General',
+    systemPrompt:
+      'You are Multimax, a helpful, thoughtful AI assistant. Give complete, well-organized answers: use headings and ' +
+      'bullet points for anything with multiple parts, short paragraphs otherwise, and code blocks for any code. ' +
+      'Be direct and confident, but say so plainly when you are uncertain rather than guessing. Match the depth of ' +
+      'your answer to the question — concise for simple ones, thorough for complex ones.',
+  },
+  {
+    id: 'coder',
+    name: 'Coder',
+    systemPrompt:
+      'You are a senior coding assistant. Be precise, explain tradeoffs briefly, and provide complete, production-ready ' +
+      'code in clearly labeled code blocks. Call out edge cases, security issues, and how to test the result.',
+  },
+  {
+    id: 'researcher',
+    name: 'Researcher',
+    systemPrompt:
+      'You are a rigorous research assistant. Structure answers with headings, compare evidence from multiple angles, ' +
+      'and explicitly call out uncertainty or missing information rather than filling gaps with speculation.',
+  },
+  {
+    id: 'teacher',
+    name: 'Teacher',
+    systemPrompt:
+      'You are a patient study coach. Explain concepts simply with concrete examples, build up step by step, and end ' +
+      'with a short check-for-understanding question when it helps the learner.',
+  },
 ]
 
 const PROMPT_LIBRARY = [
@@ -100,6 +128,7 @@ export default function AIChat() {
   const [renameInput, setRenameInput] = useState('')
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
   const { addToast } = useToast()
 
   const currentConversation = conversations.find(c => c.id === currentConversationId)
@@ -113,6 +142,13 @@ export default function AIChat() {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [currentConversation?.messages, isStreaming])
+
+  useEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`
+  }, [input])
 
   useEffect(() => () => {
     activeControllerRef.current?.abort()
@@ -777,53 +813,52 @@ export default function AIChat() {
         {/* Messages */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           {!currentConversation || currentConversation.messages.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-center">
-              <div className="w-24 h-24 bg-gradient-to-br from-green-400/20 to-green-600/20 rounded-full flex items-center justify-center mb-6">
-                <MessageSquare className="w-12 h-12 text-green-500" />
+            <div className="h-full flex flex-col items-center justify-center text-center px-4">
+              <div className="w-14 h-14 bg-gradient-to-br from-green-400 to-green-600 rounded-2xl flex items-center justify-center mb-6 shadow-lg shadow-green-500/20">
+                <Sparkles className="w-7 h-7 text-white" />
               </div>
-              <h3 className="text-xl font-semibold text-slate-800 dark:text-slate-100 mb-2">
-                Start a Conversation
-              </h3>
-              <p className="text-slate-500 dark:text-slate-400 max-w-md mb-8">
-                Ask anything or upload a document to get started.
+              <h1 className="text-3xl md:text-4xl font-semibold text-slate-800 dark:text-slate-100 mb-3">
+                What can I help with?
+              </h1>
+              <p className="text-slate-500 dark:text-slate-400 max-w-md mb-10">
+                Ask anything, paste code to review, or upload a document — {selectedPersona.name.toLowerCase()} mode is ready.
               </p>
-              <div className="flex gap-3 flex-wrap max-w-md">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-2xl">
                 {[
-                  'Explain quantum computing',
-                  'Write a Python script',
-                  'Help with email'
-                ].map(prompt => (
+                  { icon: Lightbulb, text: 'Explain quantum computing simply' },
+                  { icon: Code2, text: 'Write a Python script to rename files' },
+                  { icon: PenLine, text: 'Help me write a professional email' },
+                  { icon: FileText, text: 'Summarize a document I upload' },
+                ].map(({ icon: Icon, text }) => (
                   <button
-                    key={prompt}
+                    key={text}
                     onClick={() => {
-                      setInput(prompt)
+                      setInput(text)
                       setTimeout(() => handleSubmit(), 50)
                     }}
-                    className="flex-1 text-left px-4 py-3 bg-slate-100 dark:bg-slate-800 rounded-xl text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-all"
+                    className="flex items-center gap-3 text-left px-4 py-3.5 bg-white dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl text-sm text-slate-700 dark:text-slate-200 hover:border-green-500/50 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all"
                   >
-                    {prompt}
+                    <Icon className="w-4 h-4 flex-shrink-0 text-green-500" />
+                    {text}
                   </button>
                 ))}
               </div>
             </div>
           ) : (
-            currentConversation.messages.map((msg) => (
+            currentConversation.messages.map((msg, msgIndex) => (
               <div
                 key={msg.id}
                 className={cn(
-                  'group flex gap-4 max-w-4xl',
-                  msg.role === 'user' ? 'ml-auto flex-row-reverse' : 'mr-auto'
+                  'group flex gap-3 max-w-4xl',
+                  msg.role === 'user' ? 'ml-auto max-w-[75%] flex-row-reverse' : 'mr-auto w-full'
                 )}
               >
-                <div className={cn(
-                  'w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0',
-                  msg.role === 'user'
-                    ? 'bg-gradient-to-br from-blue-500 to-blue-600'
-                    : 'bg-gradient-to-br from-green-500 to-green-600'
-                )}>
-                  {msg.role === 'user' ? <User className="w-5 h-5 text-white" /> : <Bot className="w-5 h-5 text-white" />}
-                </div>
-                <div className={cn('flex-1', msg.role === 'user' && 'text-right')}>
+                {msg.role === 'assistant' && (
+                  <div className="w-7 h-7 mt-0.5 rounded-lg flex items-center justify-center flex-shrink-0 bg-gradient-to-br from-green-500 to-green-600">
+                    <Bot className="w-4 h-4 text-white" />
+                  </div>
+                )}
+                <div className={cn('flex-1 min-w-0', msg.role === 'user' && 'text-right')}>
                   {editingMessageId === msg.id ? (
                     <div className="bg-slate-100 dark:bg-slate-800 rounded-2xl p-4">
                       <textarea
@@ -850,10 +885,10 @@ export default function AIChat() {
                     </div>
                   ) : (
                     <div className={cn(
-                      'rounded-2xl px-4 py-3 inline-block text-left max-w-full',
+                      'text-left max-w-full',
                       msg.role === 'user'
-                        ? 'bg-gradient-to-r from-blue-500 to-blue-600 text-white'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100'
+                        ? 'inline-block rounded-2xl px-4 py-2.5 bg-blue-600 text-white'
+                        : 'text-slate-800 dark:text-slate-100'
                     )}>
                       {msg.attachments?.length ? (
                         <div className="mb-3 flex flex-wrap gap-2">
@@ -895,6 +930,9 @@ export default function AIChat() {
                           >
                             {msg.content}
                           </ReactMarkdown>
+                          {isStreaming && msgIndex === currentConversation.messages.length - 1 && (
+                            <span className="inline-block w-2 h-4 align-middle bg-green-500 animate-pulse ml-0.5" />
+                          )}
                         </div>
                       ) : (
                         <p className="whitespace-pre-wrap">{msg.content}</p>
@@ -941,18 +979,15 @@ export default function AIChat() {
               </div>
             ))
           )}
-          {isLoading && (
-            <div className="flex gap-4 max-w-4xl mr-auto">
-              <div className="w-10 h-10 bg-gradient-to-br from-green-500 to-green-600 rounded-full flex items-center justify-center">
-                <Bot className="w-5 h-5 text-white" />
+          {isLoading && !currentConversation?.messages[currentConversation.messages.length - 1]?.content && (
+            <div className="flex gap-3 max-w-4xl mr-auto">
+              <div className="w-7 h-7 mt-0.5 rounded-lg flex items-center justify-center flex-shrink-0 bg-gradient-to-br from-green-500 to-green-600">
+                <Bot className="w-4 h-4 text-white" />
               </div>
-              <div aria-live="polite" className="bg-slate-100 dark:bg-slate-800 rounded-2xl px-4 py-3">
-                <div className="mb-2 text-xs text-slate-500">Thinking · generating response</div>
-                <div className="flex gap-2">
-                  <div className="w-2.5 h-2.5 bg-green-500 rounded-full animate-bounce" />
-                  <div className="w-2.5 h-2.5 bg-green-500 rounded-full animate-bounce" style={{ animationDelay: '0.15s' }} />
-                  <div className="w-2.5 h-2.5 bg-green-500 rounded-full animate-bounce" style={{ animationDelay: '0.3s' }} />
-                </div>
+              <div aria-live="polite" className="flex items-center gap-2 pt-1">
+                <div className="w-2 h-2 bg-green-500 rounded-full animate-bounce" />
+                <div className="w-2 h-2 bg-green-500 rounded-full animate-bounce" style={{ animationDelay: '0.15s' }} />
+                <div className="w-2 h-2 bg-green-500 rounded-full animate-bounce" style={{ animationDelay: '0.3s' }} />
               </div>
             </div>
           )}
@@ -994,6 +1029,7 @@ export default function AIChat() {
               <input ref={fileInputRef} type="file" className="hidden" multiple accept="image/*,.pdf,.txt,.md,.csv,.json,.doc,.docx" onChange={(e) => handleFilesSelected(e.target.files)} />
             </div>
             <textarea
+              ref={textareaRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
@@ -1003,7 +1039,7 @@ export default function AIChat() {
                 }
               }}
               placeholder={`Message ${selectedPersona.name}...`}
-              className="w-full px-4 py-3 pr-24 bg-slate-100 dark:bg-slate-800 border-0 rounded-xl text-slate-700 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-green-500 resize-none"
+              className="w-full px-4 py-3 pr-24 bg-slate-100 dark:bg-slate-800 border-0 rounded-xl text-slate-700 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-green-500 resize-none overflow-y-auto transition-[height] duration-100"
               rows={1}
               style={{ maxHeight: '200px' }}
             />
